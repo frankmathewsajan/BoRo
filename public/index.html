@@ -19,7 +19,7 @@
       </div>
       <div class="status-group">
         <span id="noise-badge" class="pill mono pill-success">54 dB · Clear</span>
-        <span id="mic-pill" class="pill">Idle · Say "BoRo"</span>
+        <span id="mic-pill" class="pill">Mic Off</span>
         <button id="mic-btn" class="btn btn-lilac">Start Mic</button>
       </div>
     </header>
@@ -28,7 +28,7 @@
   <main class="container">
     <section class="card transcript-card">
       <span id="intent-badge" class="pill mono">READY</span>
-      <div id="transcript-text" class="transcript-line">Ready for voice or demo command...</div>
+      <div id="transcript-text" class="transcript-line">Tap Start Mic, speak, then tap Stop Mic...</div>
     </section>
 
     <section id="clarify-banner" class="card clarify" hidden>
@@ -52,19 +52,16 @@
 
   <footer class="dock">
     <div class="dock-inner">
-      <div class="actions-row">
-        <button id="undo-btn" class="btn" disabled>Undo</button>
-        <button id="reset-btn" class="btn">Reset</button>
-        <form id="offline-form" class="offline-form">
-          <input id="offline-input" class="offline-input" type="text" placeholder="Offline: type Hinglish command..." />
-          <button class="btn btn-forest" type="submit">Run</button>
-        </form>
-        <label class="noise-label">
-          <input id="noise-toggle" type="checkbox" />
-          85dB Noise
-        </label>
-      </div>
-      <div id="demo-bar" class="demo-bar"></div>
+      <button id="undo-btn" class="btn" disabled>Undo</button>
+      <button id="reset-btn" class="btn">Reset</button>
+      <form id="offline-form" class="offline-form">
+        <input id="offline-input" class="offline-input" type="text" placeholder="Type Hinglish command (offline fallback)..." />
+        <button class="btn btn-forest" type="submit">Run</button>
+      </form>
+      <label class="noise-label">
+        <input id="noise-toggle" type="checkbox" />
+        85dB Noise
+      </label>
     </div>
   </footer>
 

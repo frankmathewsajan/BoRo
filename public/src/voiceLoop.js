@@ -30,9 +30,14 @@ export function createVoiceLoop({ onTranscript, onStateChange, onError } = {}) {
     recorder.onstop = async () => {
       stream?.getTracks().forEach((t) => t.stop());
       stream = null;
+      setState('processing');
       const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
-      const buf = await blob.arrayBuffer();
-      const base64 = btoa(String.fromCharCode(...new Uint8Array(buf)));
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 8192) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      }
+      const base64 = btoa(bin);
       try {
         const res = await fetch('/api/transcribe', {
           method: 'POST',

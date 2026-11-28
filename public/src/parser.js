@@ -104,14 +104,14 @@ function resolvePending(text, pending) {
 
 /** Parses Hinglish/Indian-English retail voice commands into structured ledger intents. */
 export function parseCommand(rawTranscript, stateContext = {}) {
-  const { creditList = [], priceList = {}, pendingAction = null, confidence = 1, noiseSimulated = false, bypassNoise = false } = stateContext;
+  const { creditList = [], priceList = {}, pendingAction = null, confidence = 1, noiseSimulated = false, bypassNoise = false, bypassWakeWord = false } = stateContext;
   if ((confidence < 0.6 || noiseSimulated) && !bypassNoise) {
     return { intent: 'LOW_CONFIDENCE', tts: 'Street noise was loud. Please say the name and item again.' };
   }
   const trimmed = String(rawTranscript || '').trim();
   const hasWakeWord = WAKE_RE.test(trimmed);
   const text = trimmed.replace(WAKE_RE, '').trim();
-  if (!hasWakeWord && !pendingAction) return { intent: 'IGNORED', tts: '' };
+  if (!hasWakeWord && !pendingAction && !bypassWakeWord) return { intent: 'IGNORED', tts: '' };
   if (pendingAction) return resolvePending(text, pendingAction);
 
   if (/\b(undo|galat|wapas|cancel)\b/i.test(text)) {
