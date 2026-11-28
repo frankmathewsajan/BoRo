@@ -27,8 +27,11 @@ export function createApp() {
   app.post('/api/transcribe', async (req, res) => {
     const apiKey = getApiKey();
     if (!apiKey) return res.status(503).json({ error: 'GEMINI_API_KEY not configured', fallback: 'offline' });
-    const { audioBase64, mimeType = 'audio/webm' } = req.body || {};
+    const { audioBase64, mimeType = 'audio/webm', context = {} } = req.body || {};
     if (!audioBase64) return res.status(400).json({ error: 'audioBase64 is required' });
+    const ctxHint = context.customers?.length
+      ? ` Known customers: ${context.customers.join(', ')}. Known items: ${(context.items || []).join(', ')}.`
+      : '';
     const models = [process.env.GEMINI_MODEL || 'gemini-4-hydrogen', 'gemini-3.8-flash'];
     try {
       let lastStatus = 502;
@@ -40,7 +43,7 @@ export function createApp() {
           body: JSON.stringify({
             contents: [{
               parts: [
-                { text: 'Transcribe this Indian kirana shop voice command in Latin-script Hinglish/English only. Return only the spoken text.' },
+                { text: `Transcribe this Indian kirana shop voice command in Latin-script Hinglish/English only. Return only the spoken text.${ctxHint}` },
                 { inline_data: { mime_type: mimeType, data: audioBase64 } }
               ]
             }]

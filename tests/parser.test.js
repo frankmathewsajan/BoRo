@@ -82,3 +82,33 @@ test('handles stock entry, balance query, undo, and noise guard', () => {
   });
   assert.equal(noisy.intent, 'LOW_CONFIDENCE');
 });
+
+test('undoes specific customer transaction even 5 transactions later', () => {
+  const store = createStore();
+  store.addCredit({ customer: 'Babu', item: 'chini', qty: 1, unit: 'kg', amount: 44 });
+  store.addCredit({ customer: 'Ramesh Sharma', item: 'atta', qty: 1, unit: 'kg', amount: 40 });
+  store.addCredit({ customer: 'Suresh Verma', item: 'dal', qty: 1, unit: 'kg', amount: 130 });
+  store.addCredit({ customer: 'Mohan', item: 'namak', qty: 1, unit: 'kg', amount: 25 });
+  store.addCredit({ customer: 'Raju', item: 'chai', qty: 1, unit: 'kg', amount: 260 });
+
+  const cmd = parseCommand('undo the transaction for Babu', { ...store.getState(), bypassWakeWord: true });
+  assert.equal(cmd.intent, 'UNDO_CUSTOMER');
+  assert.equal(cmd.customer, 'Babu');
+  const undone = store.undoCustomer(cmd.customer);
+  assert.equal(undone.amount, 44);
+  assert.equal(store.getBalance('Babu'), null);
+  assert.equal(store.getBalance('Raju').balance, 260);
+});
+
+test('supports voice price updates and stock with quantities', () => {
+  const store = createStore();
+  const p = parseCommand('dal ka rate 145 kar do', { ...store.getState(), bypassWakeWord: true });
+  assert.equal(p.intent, 'SET_PRICE');
+  assert.equal(p.item, 'dal');
+  assert.equal(p.price, 145);
+
+  const s = parseCommand('add 5 kilo atta to stock', { ...store.getState(), bypassWakeWord: true });
+  assert.equal(s.intent, 'ADD_STOCK');
+  assert.equal(s.item, 'Atta');
+  assert.equal(s.qty, 5);
+});

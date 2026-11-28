@@ -7,7 +7,8 @@ const INITIAL_STATE = {
     { name: 'Suresh Verma', balance: 520, history: [{ item: 'tel', qty: 2, unit: 'L', amount: 280, time: 'Yesterday' }] }
   ],
   priceList: { chini: 44, atta: 40, chawal: 60, dal: 130, tel: 140, namak: 25, chai: 260 },
-  stockList: [{ item: 'Dal', status: 'Low Stock', addedAt: '09:30 AM' }]
+  stockList: [{ item: 'Dal', qty: null, unit: '', status: 'To Buy', addedAt: '09:30 AM' }],
+  txLog: []
 };
 
 const clone = (obj) => JSON.parse(JSON.stringify(obj));
@@ -27,7 +28,10 @@ export function createStore(storageBackend) {
   function loadState() {
     try {
       const raw = storage.getItem(STORAGE_KEY);
-      if (raw) return JSON.parse(raw);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return { txLog: [], ...parsed };
+      }
     } catch {
       // Fallback to seeded demo state on corrupt or restricted storage.
     }
@@ -58,40 +62,59 @@ export function createStore(storageBackend) {
     addCredit({ customer, item, qty, unit = 'kg', amount }) {
       const cleanName = customer.trim();
       return commit((draft) => {
-        let entry = draft.creditList.find(
-          (c) => c.name.toLowerCase() === cleanName.toLowerCase()
-        );
+        let entry = draft.creditList.find((c) => c.name.toLowerCase() === cleanName.toLowerCase());
         if (!entry) {
           entry = { name: cleanName, balance: 0, history: [] };
           draft.creditList.unshift(entry);
         }
+        const time = formatNow();
         entry.balance = Math.round((entry.balance + amount) * 100) / 100;
-        entry.history.unshift({ item, qty, unit, amount, time: formatNow() });
+        entry.history.unshift({ item, qty, unit, amount, time });
+        draft.txLog.unshift({ type: 'ADD_CREDIT', customer: entry.name, item, qty, unit, amount, time });
       });
     },
 
-    addStock(item) {
+    addStock(item, qty = null, unit = '') {
       const label = item.charAt(0).toUpperCase() + item.slice(1).toLowerCase();
       return commit((draft) => {
-        const exists = draft.stockList.some(
-          (s) => s.item.toLowerCase() === label.toLowerCase()
-        );
-        if (!exists) {
-          draft.stockList.unshift({ item: label, status: 'Low Stock', addedAt: formatNow() });
+        const existing = draft.stockList.find((s) => s.item.toLowerCase() === label.toLowerCase());
+        if (existing) {
+          if (qty) { existing.qty = qty; existing.unit = unit; }
+          existing.addedAt = formatNow();
+        } else {
+          draft.stockList.unshift({ item: label, qty, unit, status: 'To Buy', addedAt: formatNow() });
         }
       });
     },
 
     setItemPrice(item, price) {
       const key = item.trim().toLowerCase();
-      return commit((draft) => {
-        draft.priceList[key] = Number(price);
-      });
+      return commit((draft) => { draft.priceList[key] = Number(price); });
     },
 
     getBalance(customer) {
       const q = customer.trim().toLowerCase();
       return state.creditList.find((c) => c.name.toLowerCase() === q) || null;
+    },
+
+    undoCustomer(customerQuery) {
+      const q = customerQuery.trim().toLowerCase();
+      const target = state.creditList.find((c) => c.name.toLowerCase().includes(q));
+      if (!target || !target.history.length) return null;
+      let result = null;
+      commit((draft) => {
+        const entry = draft.creditList.find((c) => c.name === target.name);
+        const txIdx = draft.txLog.findIndex((t) => t.customer === entry.name);
+        const removed = txIdx >= 0 ? draft.txLog.splice(txIdx, 1)[0] : entry.history[0];
+        const hIdx = entry.history.findIndex((h) => h.item === removed.item && h.amount === removed.amount);
+        if (hIdx >= 0) entry.history.splice(hIdx, 1);
+        entry.balance = Math.max(0, Math.round((entry.balance - removed.amount) * 100) / 100);
+        if (entry.balance === 0 && entry.history.length === 0) {
+          draft.creditList = draft.creditList.filter((c) => c.name !== entry.name);
+        }
+        result = { customer: entry.name, amount: removed.amount, item: removed.item };
+      });
+      return result;
     },
 
     undoLast() {

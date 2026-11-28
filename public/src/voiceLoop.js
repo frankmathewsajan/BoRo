@@ -1,5 +1,5 @@
 /** Wraps Gemini STT (MediaRecorder -> /api/transcribe), Google Web Speech (en-IN), and TTS. */
-export function createVoiceLoop({ onTranscript, onStateChange, onError } = {}) {
+export function createVoiceLoop({ onTranscript, onStateChange, onError, getContext } = {}) {
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   let recognition = null;
   let recorder = null;
@@ -34,15 +34,12 @@ export function createVoiceLoop({ onTranscript, onStateChange, onError } = {}) {
       const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
       const bytes = new Uint8Array(await blob.arrayBuffer());
       let bin = '';
-      for (let i = 0; i < bytes.length; i += 8192) {
-        bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
-      }
-      const base64 = btoa(bin);
+      for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
       try {
         const res = await fetch('/api/transcribe', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ audioBase64: base64, mimeType: blob.type || 'audio/webm' })
+          body: JSON.stringify({ audioBase64: btoa(bin), mimeType: blob.type || 'audio/webm', context: getContext?.() || {} })
         });
         const data = await res.json();
         if (res.ok && data.transcript) onTranscript?.(data.transcript, 0.95);
@@ -74,10 +71,7 @@ export function createVoiceLoop({ onTranscript, onStateChange, onError } = {}) {
         onError?.(e.error);
       }
     };
-    recognition.onend = () => {
-      if (active) recognition.start();
-      else setState('idle');
-    };
+    recognition.onend = () => { if (active) recognition.start(); else setState('idle'); };
     active = true;
     setState('listening');
     recognition.start();
@@ -99,7 +93,7 @@ export function createVoiceLoop({ onTranscript, onStateChange, onError } = {}) {
     recorder = null;
     recognition?.stop();
     recognition = null;
-    setState('idle');
+    if (!useGemini) setState('idle');
   }
 
   return { start, stop, speak, setMode, isActive: () => active, isSupported: () => Boolean(SpeechRec || useGemini) };
