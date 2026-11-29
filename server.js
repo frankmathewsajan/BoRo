@@ -32,7 +32,7 @@ export function createApp() {
     const ctxHint = context.customers?.length
       ? ` Known customers: ${context.customers.join(', ')}. Known items: ${(context.items || []).join(', ')}.`
       : '';
-    const models = [process.env.GEMINI_MODEL || 'gemini-3.8-flash', 'gemini-3.5-transcribe'];
+    const models = [process.env.GEMINI_MODEL || 'gemini-3.5-transcribe', 'gemini-3.8-flash'];
     try {
       let lastStatus = 502;
       for (const model of models) {
