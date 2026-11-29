@@ -112,3 +112,9 @@ test('supports voice price updates and stock with quantities', () => {
   assert.equal(s.item, 'Atta');
   assert.equal(s.qty, 5);
 });
+
+test('ignores own TTS echo phrases even when bypassWakeWord is true', () => {
+  const store = createStore();
+  assert.equal(parseCommand('Added 650 rupees for 5 kilo dal to Neha Mirchi', { ...store.getState(), bypassWakeWord: true }).intent, 'IGNORED');
+  assert.equal(parseCommand('Do you mean Chhote Ramesh or Ramesh Sharma?', { ...store.getState(), bypassWakeWord: true }).intent, 'IGNORED');
+});

@@ -106,6 +106,7 @@ export function parseCommand(rawTranscript, stateContext = {}) {
     return { intent: 'LOW_CONFIDENCE', tts: 'Street noise was loud. Please say the name and item again.' };
   }
   const trimmed = String(rawTranscript || '').trim();
+  if (/^(?:added|do you mean|saved|updated|removed|undid)\b/i.test(trimmed)) return { intent: 'IGNORED', tts: '' };
   const hasWakeWord = WAKE_RE.test(trimmed);
   const text = trimmed.replace(WAKE_RE, '').trim();
   if (!hasWakeWord && !pendingAction && !bypassWakeWord) return { intent: 'IGNORED', tts: '' };

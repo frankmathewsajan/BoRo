@@ -5,6 +5,7 @@ export function createVoiceLoop({ onTranscript, onInterim, onStateChange, onErro
   let recorder = null;
   let stream = null;
   let active = false;
+  let speaking = false;
   let useGemini = false;
 
   const setState = (state) => onStateChange?.(state);
@@ -13,12 +14,21 @@ export function createVoiceLoop({ onTranscript, onInterim, onStateChange, onErro
   function speak(text) {
     if (!text || !window.speechSynthesis) return;
     window.speechSynthesis.cancel();
+    speaking = true;
+    recognition?.abort();
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = 'en-IN';
     utter.rate = 1.02;
     setState('speaking');
-    utter.onend = () => setState(active ? 'listening' : 'idle');
-    utter.onerror = () => setState(active ? 'listening' : 'idle');
+    const done = () => {
+      setTimeout(() => {
+        speaking = false;
+        setState(active ? 'listening' : 'idle');
+        if (active && recognition) { try { recognition.start(); } catch { /* ignore */ } }
+      }, 350);
+    };
+    utter.onend = done;
+    utter.onerror = done;
     window.speechSynthesis.speak(utter);
   }
 
@@ -63,6 +73,7 @@ export function createVoiceLoop({ onTranscript, onInterim, onStateChange, onErro
     recognition.continuous = true;
     recognition.interimResults = true;
     recognition.onresult = (e) => {
+      if (speaking) return;
       let interim = '';
       for (let i = e.resultIndex; i < e.results.length; i += 1) {
         const res = e.results[i];
@@ -72,6 +83,7 @@ export function createVoiceLoop({ onTranscript, onInterim, onStateChange, onErro
       if (interim.trim()) onInterim?.(interim.trim());
     };
     recognition.onerror = (e) => {
+      if (speaking && e.error === 'aborted') return;
       if (['not-allowed', 'service-not-allowed', 'network', 'audio-capture'].includes(e.error)) {
         active = false;
         recognition = null;
@@ -83,7 +95,11 @@ export function createVoiceLoop({ onTranscript, onInterim, onStateChange, onErro
         }
       }
     };
-    recognition.onend = () => { if (active) recognition.start(); else if (!recorder) setState('idle'); };
+    recognition.onend = () => {
+      if (speaking) return;
+      if (active) { try { recognition.start(); } catch { /* ignore */ } }
+      else if (!recorder) setState('idle');
+    };
     active = true;
     setState('listening');
     recognition.start();
