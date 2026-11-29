@@ -29,7 +29,7 @@ test('server starts with zero env vars and serves health, config, audio-logs, an
 
     const rootRes = await fetch(`${base}/`);
     assert.equal(rootRes.status, 200);
-    assert.match(await rootRes.text(), /Hold to Speak/);
+    assert.match(await rootRes.text(), /Click \/ Hold/);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

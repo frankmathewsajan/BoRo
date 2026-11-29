@@ -50,7 +50,7 @@ const voice = createVoiceLoop({
     $('mic-pill').textContent = labels[mode] || 'Ready';
     $('mic-pill').className = `pill ${mode === 'offline' ? 'pill-danger' : mode !== 'idle' ? 'pill-accent' : ''}`;
     $('mic-btn').classList.toggle('recording', mode === 'recording');
-    $('mic-label').textContent = mode === 'recording' ? 'Release to Send' : voice.isLive() ? 'Live 24/7 ON' : 'Hold to Speak';
+    $('mic-label').textContent = mode === 'recording' ? 'Stop & Send' : voice.isLive() ? 'Live 24/7 ON' : 'Click / Hold';
   },
   onError: (err) => {
     $('mic-pill').textContent = 'Offline';
@@ -118,7 +118,6 @@ $('live-toggle').onclick = async () => {
 $('mic-btn').onpointerdown = (e) => { e.preventDefault(); voice.startHold(); };
 $('mic-btn').onpointerup = () => voice.endHold();
 $('mic-btn').onpointercancel = () => voice.endHold();
-$('mic-btn').onpointerleave = () => voice.endHold();
 $('price-list').onclick = (e) => {
   const btn = e.target.closest('[data-item]');
   if (!btn) return;

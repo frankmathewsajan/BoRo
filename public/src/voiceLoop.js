@@ -7,6 +7,7 @@ export function createVoiceLoop({ onToolCalls, onTranscript, onInterim, onStateC
   let vadTimer = null;
   let recognition = null;
   let holdStart = 0;
+  let toggleArmed = false;
   let cancelled = false;
   let liveMode = false;
   let speaking = false;
@@ -63,9 +64,24 @@ export function createVoiceLoop({ onToolCalls, onTranscript, onInterim, onStateC
     onReady?.(rec);
   }
 
+  function stopHoldOrToggle() {
+    if (recognition) { recognition.stop(); recognition = null; return setState('idle'); }
+    if (!recorder) return;
+    if (recorder.state !== 'inactive') recorder.stop();
+    recorder = null;
+    stream?.getTracks().forEach((t) => t.stop());
+    stream = null;
+  }
+
   async function startHold() {
-    if (liveMode || recorder) return;
+    if (liveMode) return;
+    if (toggleArmed && (recorder || recognition)) {
+      toggleArmed = false;
+      return stopHoldOrToggle();
+    }
+    if (recorder || recognition) return;
     cancelled = false;
+    toggleArmed = false;
     holdStart = Date.now();
     if (!useGemini && SpeechRec) {
       recognition = new SpeechRec();
@@ -89,20 +105,12 @@ export function createVoiceLoop({ onToolCalls, onTranscript, onInterim, onStateC
   }
 
   function endHold() {
-    if (liveMode) return;
-    const shortTap = Date.now() - holdStart < 250;
-    if (recognition) {
-      if (shortTap) recognition.abort();
-      else recognition.stop();
-      recognition = null;
-      return setState('idle');
+    if (liveMode || toggleArmed) return;
+    if (Date.now() - holdStart < 300) {
+      toggleArmed = true; // Laptop click-to-toggle: keep recording until next click!
+      return;
     }
-    if (!recorder) return;
-    if (shortTap) cancelled = true;
-    if (recorder.state !== 'inactive') recorder.stop();
-    recorder = null;
-    stream?.getTracks().forEach((t) => t.stop());
-    stream = null;
+    stopHoldOrToggle();
   }
 
   async function setLiveMode(enabled) {
