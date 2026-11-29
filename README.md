@@ -2,6 +2,7 @@
 
 **BoRo** is a voice-first credit (*udhaar*) and stock ledger built for small grocery (*kirana*) shop owners in India.
 
+> **Live Demo:** https://wispr-boro.cloud.run/  
 > Built for **Build for Bharat** (Round 2) · Theme: **Livelihoods and small business**
 
 ---
