@@ -156,7 +156,7 @@ export function parseCommand(rawTranscript, stateContext = {}) {
   const { qty } = extractQuantity(text);
   const unit = /\b(liter|litre|l)\b/i.test(text) ? 'L' : 'kg';
   const customerQuery = extractCustomerQuery(text, item);
-  if (!item || !customerQuery) return { intent: 'UNKNOWN', tts: 'Please say the customer name and item again.' };
+  if (!item || !customerQuery) return { intent: 'UNKNOWN', tts: '' };
 
   const matches = findCustomerMatches(customerQuery, creditList);
   const customer = matches.length === 1 ? matches[0].name : titleCase(customerQuery);

@@ -117,4 +117,7 @@ test('ignores own TTS echo phrases even when bypassWakeWord is true', () => {
   const store = createStore();
   assert.equal(parseCommand('Added 650 rupees for 5 kilo dal to Neha Mirchi', { ...store.getState(), bypassWakeWord: true }).intent, 'IGNORED');
   assert.equal(parseCommand('Do you mean Chhote Ramesh or Ramesh Sharma?', { ...store.getState(), bypassWakeWord: true }).intent, 'IGNORED');
+  const unknown = parseCommand('hello there', { ...store.getState(), bypassWakeWord: true });
+  assert.equal(unknown.intent, 'UNKNOWN');
+  assert.equal(unknown.tts, '');
 });
