@@ -22,6 +22,10 @@ const voice = createVoiceLoop({
     const s = store.getState();
     return { customers: s.creditList.map((c) => c.name), items: Object.keys(s.priceList) };
   },
+  onInterim: (live) => {
+    $('transcript-text').textContent = live;
+    $('intent-badge').textContent = 'LIVE';
+  },
   onTranscript: (text, conf) => handleTranscript(text, conf, false, true),
   onStateChange: (mode) => {
     const labels = { idle: 'Ready', listening: 'Recording...', processing: 'Processing...', speaking: 'Speaking...', offline: 'Offline' };

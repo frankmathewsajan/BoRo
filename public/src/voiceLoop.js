@@ -1,11 +1,12 @@
-/** Wraps Gemini STT (MediaRecorder -> /api/transcribe), Google Web Speech (en-IN), and TTS. */
-export function createVoiceLoop({ onTranscript, onStateChange, onError, getContext } = {}) {
+/** Wraps Gemini STT (MediaRecorder -> /api/transcribe), Google Web Speech (en-IN) live preview, and TTS. */
+export function createVoiceLoop({ onTranscript, onInterim, onStateChange, onError, getContext } = {}) {
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   let recognition = null;
   let recorder = null;
   let stream = null;
   let active = false;
   let useGemini = false;
+  let livePreview = '';
 
   const setState = (state) => onStateChange?.(state);
   const setMode = (geminiEnabled) => { useGemini = Boolean(geminiEnabled); };
@@ -22,8 +23,35 @@ export function createVoiceLoop({ onTranscript, onStateChange, onError, getConte
     window.speechSynthesis.speak(utter);
   }
 
+  function startPreviewRec(standalone) {
+    if (!SpeechRec) return false;
+    recognition = new SpeechRec();
+    recognition.lang = 'en-IN';
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.onresult = (e) => {
+      let text = '';
+      for (let i = 0; i < e.results.length; i += 1) text += `${e.results[i][0].transcript} `;
+      livePreview = text.trim();
+      if (livePreview) onInterim?.(livePreview);
+      const last = e.results[e.results.length - 1];
+      if (standalone && last?.isFinal) onTranscript?.(last[0].transcript, last[0].confidence ?? 1);
+    };
+    recognition.onerror = (e) => {
+      if (standalone && ['not-allowed', 'service-not-allowed', 'network', 'audio-capture'].includes(e.error)) {
+        active = false;
+        setState('offline');
+        onError?.(e.error);
+      }
+    };
+    recognition.onend = () => { if (active && standalone) recognition.start(); else if (standalone) setState('idle'); };
+    try { recognition.start(); } catch { /* ignore preview start errors */ }
+    return true;
+  }
+
   async function startGeminiRecorder() {
     const chunks = [];
+    livePreview = '';
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     recorder = new MediaRecorder(stream);
     recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
@@ -43,56 +71,42 @@ export function createVoiceLoop({ onTranscript, onStateChange, onError, getConte
         });
         const data = await res.json();
         if (res.ok && data.transcript) onTranscript?.(data.transcript, 0.95);
+        else if (livePreview) onTranscript?.(livePreview, 0.85);
         else onError?.(data.error || 'gemini-failed');
       } catch {
-        onError?.('offline');
+        if (livePreview) onTranscript?.(livePreview, 0.85);
+        else onError?.('offline');
       }
       setState('idle');
     };
     active = true;
     setState('listening');
     recorder.start();
-  }
-
-  function startWebSpeech() {
-    if (!SpeechRec) { onError?.('unsupported'); return false; }
-    recognition = new SpeechRec();
-    recognition.lang = 'en-IN';
-    recognition.continuous = true;
-    recognition.interimResults = false;
-    recognition.onresult = (e) => {
-      const res = e.results[e.results.length - 1];
-      if (res?.isFinal) onTranscript?.(res[0].transcript, res[0].confidence ?? 1);
-    };
-    recognition.onerror = (e) => {
-      if (['not-allowed', 'service-not-allowed', 'network', 'audio-capture'].includes(e.error)) {
-        active = false;
-        setState('offline');
-        onError?.(e.error);
-      }
-    };
-    recognition.onend = () => { if (active) recognition.start(); else setState('idle'); };
-    active = true;
-    setState('listening');
-    recognition.start();
-    return true;
+    startPreviewRec(false);
   }
 
   function start() {
     if (active) return false;
     if (useGemini && navigator.mediaDevices?.getUserMedia) {
-      startGeminiRecorder().catch(() => startWebSpeech());
+      startGeminiRecorder().catch(() => {
+        active = true;
+        setState('listening');
+        if (!startPreviewRec(true)) onError?.('unsupported');
+      });
       return true;
     }
-    return startWebSpeech();
+    if (!startPreviewRec(true)) { onError?.('unsupported'); return false; }
+    active = true;
+    setState('listening');
+    return true;
   }
 
   function stop() {
     active = false;
-    if (recorder && recorder.state !== 'inactive') recorder.stop();
-    recorder = null;
     recognition?.stop();
     recognition = null;
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
+    recorder = null;
     if (!useGemini) setState('idle');
   }
 

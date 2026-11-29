@@ -32,23 +32,30 @@ export function createApp() {
     const ctxHint = context.customers?.length
       ? ` Known customers: ${context.customers.join(', ')}. Known items: ${(context.items || []).join(', ')}.`
       : '';
-    const models = [process.env.GEMINI_MODEL || 'gemini-4-hydrogen', 'gemini-3.8-flash'];
+    const models = [process.env.GEMINI_MODEL || 'gemini-3.8-flash', 'gemini-3.5-transcribe'];
     try {
       let lastStatus = 502;
       for (const model of models) {
+        const t0 = Date.now();
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+        const body = {
+          contents: [{
+            parts: [
+              { text: `Transcribe this Indian kirana shop voice command in Latin-script Hinglish/English only. Return only the spoken text.${ctxHint}` },
+              { inline_data: { mime_type: mimeType, data: audioBase64 } }
+            ]
+          }],
+          generationConfig: model.includes('transcribe')
+            ? { temperature: 0 }
+            : { temperature: 0, thinkingConfig: { thinkingBudget: 0 } }
+        };
         const r = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{
-              parts: [
-                { text: `Transcribe this Indian kirana shop voice command in Latin-script Hinglish/English only. Return only the spoken text.${ctxHint}` },
-                { inline_data: { mime_type: mimeType, data: audioBase64 } }
-              ]
-            }]
-          })
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(12000)
         });
+        console.log(`[transcribe] model=${model} status=${r.status} time=${Date.now() - t0}ms bytes=${audioBase64.length}`);
         if (r.ok) {
           const data = await r.json();
           const transcript = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
