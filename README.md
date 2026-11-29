@@ -110,3 +110,11 @@ BoRo/
 ```bash
 pnpm test
 ```
+
+---
+
+## Deploy to Google Cloud Run
+
+1. Open **Cloud Run → Create service → Continuously deploy from a repository (GitHub)**.
+2. Connect `frankmathewsajan/BoRo` (`main` branch) and choose **Dockerfile** as the build type.
+3. Set **Authentication** to **Allow public access**, leave container port as `$PORT` (`8080` on Cloud Run), and optionally add `GEMINI_API_KEY` under **Variables & Secrets**.

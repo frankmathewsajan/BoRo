@@ -6,17 +6,21 @@ import { TOOL_DEFINITIONS } from './public/src/tools.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const LOG_DIR = path.join(__dirname, 'data', 'audio-logs');
+const LOG_DIR = process.env.K_SERVICE ? '/tmp/boro-audio-logs' : path.join(__dirname, 'data', 'audio-logs');
 
 async function saveAudioLog(audioBase64, mimeType, entry) {
-  await fs.mkdir(LOG_DIR, { recursive: true });
-  const ext = mimeType.includes('wav') ? 'wav' : 'webm';
-  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  const audioFile = `${id}.${ext}`;
-  await fs.writeFile(path.join(LOG_DIR, audioFile), Buffer.from(audioBase64, 'base64'));
-  const record = { id, timestamp: new Date().toISOString(), audioFile, ...entry };
-  await fs.appendFile(path.join(LOG_DIR, 'index.jsonl'), `${JSON.stringify(record)}\n`);
-  return record;
+  try {
+    await fs.mkdir(LOG_DIR, { recursive: true });
+    const ext = mimeType.includes('wav') ? 'wav' : 'webm';
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const audioFile = `${id}.${ext}`;
+    await fs.writeFile(path.join(LOG_DIR, audioFile), Buffer.from(audioBase64, 'base64'));
+    const record = { id, timestamp: new Date().toISOString(), audioFile, ...entry };
+    await fs.appendFile(path.join(LOG_DIR, 'index.jsonl'), `${JSON.stringify(record)}\n`);
+    return record;
+  } catch {
+    return { id: `${Date.now()}` };
+  }
 }
 
 /** Creates the Express application with static assets, audio logs, and Gemini tool-calling. */
@@ -98,5 +102,5 @@ export function createApp() {
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const port = Number(process.env.PORT) || 3000;
-  createApp().listen(port, () => console.log(`BoRo server listening on http://localhost:${port}`));
+  createApp().listen(port, '0.0.0.0', () => console.log(`BoRo server listening on http://0.0.0.0:${port}`));
 }
