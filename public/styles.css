@@ -56,8 +56,9 @@ body { display: flex; flex-direction: column; }
 .toast-btn { background: var(--lilac); color: var(--ink); border: 0; border-radius: 9999px; padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .dock { flex-shrink: 0; width: 100%; background: var(--surface-1); border-top: 1px solid var(--hairline); padding: 10px 20px; }
 .dock-main { display: flex; align-items: center; gap: 10px; width: 100%; }
-.mic-fab { cursor: pointer; display: inline-flex; align-items: center; gap: 8px; min-height: 50px; padding: 0 20px; border-radius: 9999px; background: var(--lilac); border: 1.5px solid var(--ink); color: var(--ink); font-size: 15px; font-weight: 600; font-family: inherit; flex-shrink: 0; }
+.mic-fab { cursor: pointer; display: inline-flex; align-items: center; gap: 8px; min-height: 50px; padding: 0 20px; border-radius: 9999px; background: var(--lilac); border: 1.5px solid var(--ink); color: var(--ink); font-size: 15px; font-weight: 600; font-family: inherit; flex-shrink: 0; touch-action: none; user-select: none; -webkit-user-select: none; }
 .mic-fab.recording { background: var(--forest); border-color: var(--forest); color: #fff; box-shadow: 0 0 0 4px rgba(11, 66, 50, 0.2); }
+.empty-hint { font-size: 13px; color: var(--ink-subtle); padding: 14px 4px; text-align: center; }
 .offline-form { display: flex; gap: 6px; flex: 1; min-width: 140px; }
 .offline-input { flex: 1; min-height: 42px; }
 .noise-label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink-muted); cursor: pointer; white-space: nowrap; }

@@ -1,11 +1,25 @@
 import express from 'express';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { TOOL_DEFINITIONS } from './public/src/tools.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const LOG_DIR = path.join(__dirname, 'data', 'audio-logs');
 
-/** Creates the Express application with static assets, health/config, and optional Gemini STT. */
+async function saveAudioLog(audioBase64, mimeType, entry) {
+  await fs.mkdir(LOG_DIR, { recursive: true });
+  const ext = mimeType.includes('wav') ? 'wav' : 'webm';
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const audioFile = `${id}.${ext}`;
+  await fs.writeFile(path.join(LOG_DIR, audioFile), Buffer.from(audioBase64, 'base64'));
+  const record = { id, timestamp: new Date().toISOString(), audioFile, ...entry };
+  await fs.appendFile(path.join(LOG_DIR, 'index.jsonl'), `${JSON.stringify(record)}\n`);
+  return record;
+}
+
+/** Creates the Express application with static assets, audio logs, and Gemini tool-calling. */
 export function createApp() {
   const app = express();
   app.use(express.json({ limit: '8mb' }));
@@ -18,52 +32,54 @@ export function createApp() {
   });
 
   app.get('/api/config', (_req, res) => {
-    res.json({
-      port: Number(process.env.PORT) || 3000,
-      geminiConfigured: Boolean(getApiKey())
-    });
+    res.json({ port: Number(process.env.PORT) || 3000, geminiConfigured: Boolean(getApiKey()) });
   });
 
-  app.post('/api/transcribe', async (req, res) => {
+  app.get('/api/audio-logs', async (_req, res) => {
+    try {
+      const raw = await fs.readFile(path.join(LOG_DIR, 'index.jsonl'), 'utf8');
+      const logs = raw.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).reverse().slice(0, 50);
+      res.json({ logs });
+    } catch {
+      res.json({ logs: [] });
+    }
+  });
+
+  app.post('/api/process-voice', async (req, res) => {
     const apiKey = getApiKey();
     if (!apiKey) return res.status(503).json({ error: 'GEMINI_API_KEY not configured', fallback: 'offline' });
-    const { audioBase64, mimeType = 'audio/webm', context = {} } = req.body || {};
+    const { audioBase64, mimeType = 'audio/webm', mode = 'hold', context = {} } = req.body || {};
     if (!audioBase64) return res.status(400).json({ error: 'audioBase64 is required' });
-    const ctxHint = context.customers?.length
-      ? ` Known customers: ${context.customers.join(', ')}. Known items: ${(context.items || []).join(', ')}.`
-      : '';
-    const models = [process.env.GEMINI_MODEL || 'gemini-3.5-transcribe', 'gemini-3.8-flash'];
+
+    const model = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+    const t0 = Date.now();
+    const prompt = [
+      'You are BoRo, a fast kirana shop ledger assistant in India.',
+      'Listen to the Hinglish/English audio and immediately call the matching tool(s).',
+      'If it is casual background speech with no ledger intent, return no tool call and empty text.',
+      `Current ledger state: ${JSON.stringify(context)}`
+    ].join(' ');
+
     try {
-      let lastStatus = 502;
-      for (const model of models) {
-        const t0 = Date.now();
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-        const body = {
-          contents: [{
-            parts: [
-              { text: `Transcribe this Indian kirana shop voice command in Latin-script Hinglish/English only. Return only the spoken text.${ctxHint}` },
-              { inline_data: { mime_type: mimeType, data: audioBase64 } }
-            ]
-          }],
-          generationConfig: model.includes('transcribe')
-            ? { temperature: 0 }
-            : { temperature: 0, thinkingConfig: { thinkingBudget: 0 } }
-        };
-        const r = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-          signal: AbortSignal.timeout(12000)
-        });
-        console.log(`[transcribe] model=${model} status=${r.status} time=${Date.now() - t0}ms bytes=${audioBase64.length}`);
-        if (r.ok) {
-          const data = await r.json();
-          const transcript = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
-          return res.json({ transcript, model });
-        }
-        lastStatus = r.status;
-      }
-      res.status(502).json({ error: `Gemini HTTP ${lastStatus}`, fallback: 'offline' });
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mimeType, data: audioBase64 } }] }],
+          tools: [{ functionDeclarations: TOOL_DEFINITIONS }],
+          generationConfig: { temperature: 0, thinkingConfig: { thinkingBudget: 0 } }
+        }),
+        signal: AbortSignal.timeout(12000)
+      });
+      console.log(`[process-voice] model=${model} status=${r.status} time=${Date.now() - t0}ms mode=${mode}`);
+      if (!r.ok) return res.status(502).json({ error: `Gemini HTTP ${r.status}`, fallback: 'offline' });
+      const data = await r.json();
+      const parts = data.candidates?.[0]?.content?.parts || [];
+      const toolCalls = parts.filter((p) => p.functionCall).map((p) => p.functionCall);
+      const reply = parts.filter((p) => p.text).map((p) => p.text).join(' ').trim();
+      const log = await saveAudioLog(audioBase64, mimeType, { mode, toolCalls, reply });
+      res.json({ toolCalls, reply, logId: log.id, model });
     } catch (err) {
       res.status(502).json({ error: err.message, fallback: 'offline' });
     }

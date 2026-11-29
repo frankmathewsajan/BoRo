@@ -1,13 +1,9 @@
-const STORAGE_KEY = 'boro_ledger_state_v1';
+const STORAGE_KEY = 'boro_ledger_state_v2';
 
 const INITIAL_STATE = {
-  creditList: [
-    { name: 'Chhote Ramesh', balance: 365, history: [{ item: 'chini', qty: 1, unit: 'kg', amount: 44, time: '10:15 AM' }] },
-    { name: 'Ramesh Sharma', balance: 180, history: [{ item: 'chawal', qty: 3, unit: 'kg', amount: 180, time: 'Yesterday' }] },
-    { name: 'Suresh Verma', balance: 520, history: [{ item: 'tel', qty: 2, unit: 'L', amount: 280, time: 'Yesterday' }] }
-  ],
-  priceList: { chini: 44, atta: 40, chawal: 60, dal: 130, tel: 140, namak: 25, chai: 260 },
-  stockList: [{ item: 'Dal', qty: null, unit: '', status: 'To Buy', addedAt: '09:30 AM' }],
+  creditList: [],
+  priceList: {},
+  stockList: [],
   txLog: []
 };
 
@@ -19,7 +15,7 @@ function createMemoryStorage() {
   return { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)) };
 }
 
-/** Creates a BoRo ledger store backed by localStorage or an in-memory fallback. */
+/** Creates a clean-slate BoRo ledger store backed by localStorage or an in-memory fallback. */
 export function createStore(storageBackend) {
   const storage = storageBackend || globalThis.localStorage || createMemoryStorage();
   let state = loadState();
@@ -28,12 +24,9 @@ export function createStore(storageBackend) {
   function loadState() {
     try {
       const raw = storage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        return { txLog: [], ...parsed };
-      }
+      if (raw) return { creditList: [], priceList: {}, stockList: [], txLog: [], ...JSON.parse(raw) };
     } catch {
-      // Fallback to seeded demo state on corrupt or restricted storage.
+      // Fallback to clean state on corrupt or restricted storage.
     }
     const seeded = clone(INITIAL_STATE);
     persist(seeded);
@@ -41,16 +34,19 @@ export function createStore(storageBackend) {
   }
 
   function persist(nextState) {
-    try {
-      storage.setItem(STORAGE_KEY, JSON.stringify(nextState));
-    } catch {
-      // Ignore storage quota errors in restricted environments.
-    }
+    try { storage.setItem(STORAGE_KEY, JSON.stringify(nextState)); } catch { /* ignore */ }
   }
 
   function commit(mutator) {
     undoSnapshot = clone(state);
     mutator(state);
+    persist(state);
+    return clone(state);
+  }
+
+  function clearAllData() {
+    undoSnapshot = null;
+    state = clone(INITIAL_STATE);
     persist(state);
     return clone(state);
   }
@@ -125,11 +121,7 @@ export function createStore(storageBackend) {
       return true;
     },
 
-    resetDemoData() {
-      undoSnapshot = null;
-      state = clone(INITIAL_STATE);
-      persist(state);
-      return clone(state);
-    }
+    clearAllData,
+    resetDemoData: clearAllData
   };
 }

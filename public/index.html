@@ -17,7 +17,7 @@
       <span class="brand-tag">Don’t type, <em>just speak.</em></span>
     </div>
     <div class="status-group">
-      <span id="noise-badge" class="pill mono pill-success">54 dB · Clear</span>
+      <button id="live-toggle" class="pill pill-btn" type="button">Live: OFF</button>
       <span id="mic-pill" class="pill">Ready</span>
     </div>
   </header>
@@ -25,7 +25,7 @@
   <main class="container">
     <section class="card transcript-card">
       <span id="intent-badge" class="pill mono">READY</span>
-      <div id="transcript-text" class="transcript-line">Tap the big mic, speak, then tap to process...</div>
+      <div id="transcript-text" class="transcript-line">Hold mic to speak, or turn on 24/7 Live mode...</div>
     </section>
 
     <section id="clarify-banner" class="card clarify" hidden>
@@ -64,14 +64,14 @@
 
   <footer class="dock">
     <div class="dock-main">
-      <button id="mic-btn" class="mic-fab" type="button" aria-label="Toggle Microphone">
+      <button id="mic-btn" class="mic-fab" type="button" aria-label="Hold to Speak">
         <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <rect x="9" y="2" width="6" height="12" rx="3" />
           <path d="M5 10a7 7 0 0 0 14 0" />
           <line x1="12" y1="17" x2="12" y2="22" />
           <line x1="8" y1="22" x2="16" y2="22" />
         </svg>
-        <span id="mic-label">Speak</span>
+        <span id="mic-label">Hold to Speak</span>
       </button>
       <form id="offline-form" class="offline-form">
         <input id="offline-input" class="offline-input" type="text" placeholder="Type Hinglish command..." />
@@ -79,8 +79,7 @@
       </form>
       <div class="dock-utils">
         <button id="undo-btn" class="btn" type="button" disabled>Undo</button>
-        <button id="reset-btn" class="btn" type="button">Reset</button>
-        <label class="noise-label"><input id="noise-toggle" type="checkbox" /> 85dB</label>
+        <button id="reset-btn" class="btn" type="button">Clear</button>
       </div>
     </div>
   </footer>
