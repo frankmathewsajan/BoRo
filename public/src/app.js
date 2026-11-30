@@ -5,7 +5,7 @@ import { executeToolCall } from './tools.js';
 
 const $ = (id) => document.getElementById(id);
 const store = createStore();
-let pendingAction = null;
+const pendingQueue = [];
 let pulseName = null;
 let toastTarget = 'credit';
 let toastTimer = null;
@@ -25,23 +25,34 @@ function switchTab(tab) {
   $('panel-stock').classList.toggle('active-panel', tab === 'stock');
 }
 
+function syncClarifyBanner() {
+  const head = pendingQueue[0];
+  $('clarify-banner').hidden = !head;
+  if (head) $('clarify-text').textContent = head.tts || `What is the price for ${head.entry?.item}?`;
+}
+
 const voice = createVoiceLoop({
-  getContext: () => store.getState(),
+  getContext: () => {
+    const s = store.getState();
+    return { customers: s.creditList.map((c) => c.name), prices: s.priceList, pendingAction: pendingQueue[0] || null };
+  },
   onInterim: (live) => { $('transcript-text').textContent = live; $('intent-badge').textContent = 'LIVE'; },
-  onTranscript: (text, conf) => handleTranscript(text, conf, true, true),
+  onFastPath: (text) => handleTranscript(text, 0.95, true, true, true),
+  onTranscript: (text, conf) => handleTranscript(text, conf, true, true, false),
   onToolCalls: (toolCalls, reply) => {
     if (!toolCalls.length && !reply) return;
-    $('transcript-text').textContent = reply || toolCalls.map((t) => `${t.name}(${JSON.stringify(t.args)})`).join(', ');
     $('intent-badge').textContent = toolCalls[0]?.name?.toUpperCase() || 'GEMINI';
     let lastTts = reply;
+    const summaries = [];
     for (const tc of toolCalls) {
-      const out = executeToolCall(tc.name, tc.args, store);
-      if (out.pending) { pendingAction = out.pending; $('clarify-banner').hidden = false; $('clarify-text').textContent = out.tts; }
-      else { pendingAction = null; $('clarify-banner').hidden = true; }
+      const out = executeToolCall(tc.name, tc.args, store, pendingQueue);
       if (out.pulseCustomer) pulseName = out.pulseCustomer;
       if (out.toast) showToast(out.toast.msg, out.toast.tab);
+      if (out.summary) summaries.push(out.summary);
       if (out.tts) lastTts = out.tts;
     }
+    $('transcript-text').textContent = summaries.join(' · ') || reply || 'Done';
+    syncClarifyBanner();
     if (lastTts) voice.speak(lastTts);
     render();
   },
@@ -62,28 +73,46 @@ const voice = createVoiceLoop({
 
 fetch('/api/config').then((r) => r.json()).then((cfg) => voice.setMode(cfg.geminiConfigured)).catch(() => {});
 
-function handleTranscript(raw, confidence = 1, bypassNoise = false, bypassWakeWord = false) {
-  const result = parseCommand(raw, { ...store.getState(), pendingAction, confidence, bypassNoise, bypassWakeWord });
+function handleTranscript(raw, confidence = 1, bypassNoise = false, bypassWakeWord = false, fastOnly = false) {
+  const result = parseCommand(raw, { ...store.getState(), pendingAction: pendingQueue[0] || null, confidence, bypassNoise, bypassWakeWord });
+  if (fastOnly && (result.intent === 'IGNORED' || result.intent === 'UNKNOWN')) return false;
   $('transcript-text').textContent = `"${raw}"`;
   $('intent-badge').textContent = result.intent;
-  if (result.intent === 'IGNORED' || result.intent === 'UNKNOWN') return;
+  if (result.intent === 'IGNORED' || result.intent === 'UNKNOWN') return false;
+
   if (result.intent === 'ASK_DISAMBIGUATE' || result.intent === 'ASK_PRICE') {
-    pendingAction = result;
-    $('clarify-banner').hidden = false;
-    $('clarify-text').textContent = result.tts;
+    pendingQueue.push(result);
+    syncClarifyBanner();
     voice.speak(result.tts);
-    return render();
+    render();
+    return true;
   }
-  pendingAction = null;
-  $('clarify-banner').hidden = true;
-  if (result.learnPrice) store.setItemPrice(result.learnPrice.item, result.learnPrice.price);
-  if (result.intent === 'ADD_CREDIT') { store.addCredit(result); pulseName = result.customer; showToast(`Added ₹${result.amount} for ${result.customer}`, 'credit'); }
-  else if (result.intent === 'ADD_STOCK') { store.addStock(result.item, result.qty, result.unit); showToast(`Added ${result.item} to To-Buy list`, 'stock'); }
-  else if (result.intent === 'SET_PRICE') { store.setItemPrice(result.item, result.price); showToast(`Set ${result.item} rate to ₹${result.price}/kg`, 'stock'); }
-  else if (result.intent === 'UNDO_CUSTOMER') { const u = store.undoCustomer(result.customer); showToast(u ? `Undid ₹${u.amount} for ${u.customer}` : `No entry for ${result.customer}`, 'credit'); }
-  else if (result.intent === 'UNDO') { store.undoLast(); showToast('Undid last action', 'credit'); }
-  if (result.tts) voice.speak(result.tts);
+
+  let out = {};
+  if (result.learnPrice) {
+    out = executeToolCall('set_item_price', { item: result.learnPrice.item, price: result.learnPrice.price }, store, pendingQueue);
+  } else if (result.intent === 'ADD_CASH_CREDIT') {
+    out = executeToolCall('add_cash_credit', { customer: result.customer, amount: result.amount }, store, pendingQueue);
+  } else if (result.intent === 'ADD_CREDIT') {
+    if (pendingQueue[0]?.type === 'ASK_DISAMBIGUATE') pendingQueue.shift();
+    store.addCredit(result);
+    out = { pulseCustomer: result.customer, toast: { msg: `Added ₹${result.amount} for ${result.customer}`, tab: 'credit' }, tts: result.tts };
+  } else if (result.intent === 'ADD_STOCK') {
+    out = executeToolCall('add_stock', { item: result.item, qty: result.qty, unit: result.unit }, store, pendingQueue);
+  } else if (result.intent === 'SET_PRICE') {
+    out = executeToolCall('set_item_price', { item: result.item, price: result.price }, store, pendingQueue);
+  } else if (result.intent === 'UNDO_CUSTOMER') {
+    out = executeToolCall('undo_customer', { customer: result.customer }, store, pendingQueue);
+  } else if (result.intent === 'UNDO') {
+    out = executeToolCall('undo_last', {}, store, pendingQueue);
+  }
+
+  if (out.pulseCustomer) pulseName = out.pulseCustomer;
+  if (out.toast) showToast(out.toast.msg, out.toast.tab);
+  syncClarifyBanner();
+  if (out.tts || result.tts) voice.speak(out.tts || result.tts);
   render();
+  return true;
 }
 
 function render() {
@@ -91,9 +120,9 @@ function render() {
   $('credit-list').innerHTML = creditList.length ? creditList.map((c) => {
     const initials = c.name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
     const last = c.history[0];
-    const recent = last ? `${last.qty} ${last.unit} ${last.item} · ${last.time}` : 'No entries';
+    const recent = !last ? 'No entries' : last.unit === 'cash' ? `₹${last.amount} cash · ${last.time}` : `${last.qty} ${last.unit} ${last.item} · ${last.time}`;
     return `<div class="row${pulseName === c.name ? ' row-pulse' : ''}"><div class="avatar">${initials}</div><div class="row-main"><div class="row-title">${c.name}</div><div class="row-sub">${recent}</div></div><div class="amount mono">₹${c.balance}</div></div>`;
-  }).join('') : '<div class="empty-hint">No udhaar entries yet — hold mic to add</div>';
+  }).join('') : '<div class="empty-hint">No udhaar entries yet — click or hold mic to add</div>';
   pulseName = null;
 
   $('stock-list').innerHTML = stockList.length ? stockList.map((s) => (
@@ -110,8 +139,7 @@ $('tab-credit').onclick = () => switchTab('credit');
 $('tab-stock').onclick = () => switchTab('stock');
 $('toast-check').onclick = () => { switchTab(toastTarget); $('toast').hidden = true; };
 $('live-toggle').onclick = async () => {
-  const next = !voice.isLive();
-  await voice.setLiveMode(next);
+  await voice.setLiveMode(!voice.isLive());
   $('live-toggle').textContent = voice.isLive() ? 'Live: ON 24/7' : 'Live: OFF';
   $('live-toggle').classList.toggle('pill-accent', voice.isLive());
 };
@@ -130,19 +158,20 @@ $('price-form').onsubmit = (e) => {
   const item = $('price-item').value.trim();
   const price = Number($('price-val').value);
   if (!item || !(price > 0)) return;
-  store.setItemPrice(item, price);
+  const out = executeToolCall('set_item_price', { item, price }, store, pendingQueue);
   $('price-form').reset();
-  showToast(`Saved ${item} at ₹${price}/kg`, 'stock');
+  syncClarifyBanner();
+  if (out.toast) showToast(out.toast.msg, out.toast.tab);
   render();
 };
-$('undo-btn').onclick = () => { store.undoLast(); pendingAction = null; $('clarify-banner').hidden = true; showToast('Undid last action', 'credit'); render(); };
-$('reset-btn').onclick = () => { store.clearAllData(); pendingAction = null; $('clarify-banner').hidden = true; $('transcript-text').textContent = 'Hold mic to speak, or turn on 24/7 Live mode...'; $('intent-badge').textContent = 'READY'; render(); };
+$('undo-btn').onclick = () => { store.undoLast(); pendingQueue.length = 0; syncClarifyBanner(); showToast('Undid last action', 'credit'); render(); };
+$('reset-btn').onclick = () => { store.clearAllData(); pendingQueue.length = 0; syncClarifyBanner(); $('transcript-text').textContent = 'Click or hold mic to speak, or turn on 24/7 Live mode...'; $('intent-badge').textContent = 'READY'; render(); };
 $('offline-form').onsubmit = (e) => {
   e.preventDefault();
   const val = $('offline-input').value.trim();
   if (!val) return;
   $('offline-input').value = '';
-  handleTranscript(val, 1, true, true);
+  handleTranscript(val, 1, true, true, false);
 };
 
 render();

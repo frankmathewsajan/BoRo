@@ -152,6 +152,17 @@ export function parseCommand(rawTranscript, stateContext = {}) {
     return { intent: 'UNKNOWN', tts: 'Customer not found in ledger.' };
   }
 
+  const cashMatch = text.match(/\b(\d+(?:\.\d+)?)\s*(?:rupees?|rs|cash|udhaar|udhar)\b/i);
+  if (cashMatch && !/\b(kilo|kg|liter|litre|packet)\b/i.test(text)) {
+    const amount = Number(cashMatch[1]);
+    const cq = extractCustomerQuery(text.replace(cashMatch[0], ''), null);
+    if (cq && amount > 0) {
+      const matches = findCustomerMatches(cq, creditList);
+      const customer = matches.length === 1 ? matches[0].name : titleCase(cq);
+      return { intent: 'ADD_CASH_CREDIT', customer, amount, isCash: true, unit: 'cash', tts: `Added ${amount} rupees cash to ${customer}.` };
+    }
+  }
+
   const item = extractItem(text, priceList);
   const { qty } = extractQuantity(text);
   const unit = /\b(liter|litre|l)\b/i.test(text) ? 'L' : 'kg';

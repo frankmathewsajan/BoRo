@@ -49,47 +49,49 @@ export function createApp() {
     }
   });
 
+  app.post('/api/audio-logs', (req, res) => {
+    const { audioBase64, mimeType = 'audio/webm', mode = 'fast', transcript = '', outcome = '' } = req.body || {};
+    if (audioBase64) void saveAudioLog(audioBase64, mimeType, { mode, transcript, outcome });
+    res.status(202).json({ queued: true });
+  });
+
   app.post('/api/process-voice', async (req, res) => {
     const apiKey = getApiKey();
     if (!apiKey) return res.status(503).json({ error: 'GEMINI_API_KEY not configured', fallback: 'offline' });
     const { audioBase64, mimeType = 'audio/webm', mode = 'hold', context = {} } = req.body || {};
     if (!audioBase64) return res.status(400).json({ error: 'audioBase64 is required' });
 
-    const models = [process.env.GEMINI_MODEL || 'gemini-3.8-flash', 'gemini-3.5-flash'];
+    const model = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
     const t0 = Date.now();
     const prompt = [
-      'You are BoRo, a fast kirana shop ledger assistant in India.',
-      'Listen to the Hinglish/English audio and immediately call the matching tool(s).',
-      'If it is casual background speech with no ledger intent, return no tool call and empty text.',
-      `Current ledger state: ${JSON.stringify(context)}`
+      'You are BoRo, a kirana shop ledger assistant in India.',
+      'Rules: (1) NEVER guess pricePerUnit, qty, or customer if not spoken or in context.prices.',
+      '(2) For direct cash/rupees/udhaar without a grocery item, call add_cash_credit (NEVER add_credit with item="cash").',
+      '(3) If context.pendingAction is set and user answers it, call set_item_price or resolve_clarification.',
+      '(4) If audio is silent or casual talk with no ledger intent, return no tool call.',
+      `Context: ${JSON.stringify(context)}`
     ].join(' ');
 
     try {
-      let lastStatus = 502;
-      for (const m of models) {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${apiKey}`;
-        const r = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mimeType, data: audioBase64 } }] }],
-            tools: [{ functionDeclarations: TOOL_DEFINITIONS }],
-            generationConfig: { temperature: 0, thinkingConfig: { thinkingBudget: 0 } }
-          }),
-          signal: AbortSignal.timeout(25000)
-        });
-        console.log(`[process-voice] model=${m} status=${r.status} time=${Date.now() - t0}ms mode=${mode}`);
-        if (r.ok) {
-          const data = await r.json();
-          const parts = data.candidates?.[0]?.content?.parts || [];
-          const toolCalls = parts.filter((p) => p.functionCall).map((p) => p.functionCall);
-          const reply = parts.filter((p) => p.text).map((p) => p.text).join(' ').trim();
-          const log = await saveAudioLog(audioBase64, mimeType, { mode, toolCalls, reply });
-          return res.json({ toolCalls, reply, logId: log.id, model: m });
-        }
-        lastStatus = r.status;
-      }
-      res.status(502).json({ error: `Gemini HTTP ${lastStatus}`, fallback: 'offline' });
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mimeType, data: audioBase64 } }] }],
+          tools: [{ functionDeclarations: TOOL_DEFINITIONS }],
+          generationConfig: { temperature: 0, thinkingConfig: { thinkingBudget: 0 } }
+        }),
+        signal: AbortSignal.timeout(20000)
+      });
+      console.log(`[process-voice] model=${model} status=${r.status} time=${Date.now() - t0}ms mode=${mode}`);
+      if (!r.ok) return res.status(502).json({ error: `Gemini HTTP ${r.status}`, fallback: 'offline' });
+      const data = await r.json();
+      const parts = data.candidates?.[0]?.content?.parts || [];
+      const toolCalls = parts.filter((p) => p.functionCall).map((p) => p.functionCall);
+      const reply = parts.filter((p) => p.text).map((p) => p.text).join(' ').trim();
+      void saveAudioLog(audioBase64, mimeType, { mode, toolCalls, reply });
+      res.json({ toolCalls, reply, model });
     } catch (err) {
       const detail = err.cause?.message || err.message;
       console.error(`[process-voice] ERROR time=${Date.now() - t0}ms:`, detail);

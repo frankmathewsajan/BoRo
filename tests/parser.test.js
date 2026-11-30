@@ -78,14 +78,25 @@ test('undoes specific customer transaction even 5 transactions later', () => {
   assert.equal(store.getBalance('Babu'), null);
 });
 
-test('executes unified Gemini tool calls consistently against store', () => {
+test('executes unified Gemini tool calls consistently and drains FIFO queue', () => {
   const store = createStore();
-  executeToolCall('set_item_price', { item: 'pea', price: 80 }, store);
-  const out = executeToolCall('add_credit', { customer: 'Babu', item: 'pea', qty: 1.5, unit: 'kg' }, store);
-  assert.equal(out.toast.msg, 'Added ₹120 for Babu');
-  assert.equal(store.getBalance('Babu').balance, 120);
-  executeToolCall('undo_customer', { customer: 'Babu' }, store);
-  assert.equal(store.getBalance('Babu'), null);
+  const queue = [];
+  const ask = executeToolCall('add_credit', { customer: 'Kattappa', item: 'tomato', qty: 500, unit: 'kg' }, store, queue);
+  assert.equal(ask.pending.type, 'ASK_PRICE');
+  assert.equal(queue.length, 1);
+
+  const drained = executeToolCall('set_item_price', { item: 'tomato', price: 20 }, store, queue);
+  assert.equal(queue.length, 0);
+  assert.equal(drained.toast.msg, 'Saved tomato ₹20 & added ₹10000 to Kattappa');
+  assert.equal(store.getBalance('Kattappa').balance, 10000);
+
+  executeToolCall('add_cash_credit', { customer: 'Frank', amount: 1000 }, store, queue);
+  assert.equal(store.getBalance('Frank').balance, 1000);
+  assert.equal(store.getBalance('Frank').history[0].unit, 'cash');
+  assert.equal(store.getState().priceList.cash, undefined);
+
+  store.setItemPrice('cash', 1000);
+  assert.equal(store.getState().priceList.cash, undefined);
 });
 
 test('silences TTS on casual speech and ignores own TTS echo', () => {

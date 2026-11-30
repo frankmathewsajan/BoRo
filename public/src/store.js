@@ -1,4 +1,5 @@
 const STORAGE_KEY = 'boro_ledger_state_v2';
+const NON_PRODUCT_WORDS = new Set(['cash', 'money', 'rupees', 'rupee', 'rs', 'udhaar', 'udhar', 'amount', 'paisa']);
 
 const INITIAL_STATE = {
   creditList: [],
@@ -55,8 +56,12 @@ export function createStore(storageBackend) {
     getState: () => clone(state),
     canUndo: () => Boolean(undoSnapshot),
 
-    addCredit({ customer, item, qty, unit = 'kg', amount }) {
+    addCredit({ customer, item = 'cash', qty = null, unit = 'kg', amount, isCash = false }) {
       const cleanName = customer.trim();
+      const cashEntry = Boolean(isCash || unit === 'cash' || NON_PRODUCT_WORDS.has(String(item).toLowerCase()));
+      const finalUnit = cashEntry ? 'cash' : (unit || 'kg');
+      const finalQty = cashEntry ? null : qty;
+      const finalItem = cashEntry ? 'cash' : item;
       return commit((draft) => {
         let entry = draft.creditList.find((c) => c.name.toLowerCase() === cleanName.toLowerCase());
         if (!entry) {
@@ -65,8 +70,8 @@ export function createStore(storageBackend) {
         }
         const time = formatNow();
         entry.balance = Math.round((entry.balance + amount) * 100) / 100;
-        entry.history.unshift({ item, qty, unit, amount, time });
-        draft.txLog.unshift({ type: 'ADD_CREDIT', customer: entry.name, item, qty, unit, amount, time });
+        entry.history.unshift({ item: finalItem, qty: finalQty, unit: finalUnit, amount, time });
+        draft.txLog.unshift({ type: 'ADD_CREDIT', customer: entry.name, item: finalItem, qty: finalQty, unit: finalUnit, amount, time });
       });
     },
 
@@ -85,6 +90,7 @@ export function createStore(storageBackend) {
 
     setItemPrice(item, price) {
       const key = item.trim().toLowerCase();
+      if (!key || NON_PRODUCT_WORDS.has(key) || !(Number(price) > 0)) return clone(state);
       return commit((draft) => { draft.priceList[key] = Number(price); });
     },
 

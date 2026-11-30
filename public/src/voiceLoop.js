@@ -1,5 +1,5 @@
-/** WhatsApp Hold-to-Talk + 24/7 Live Mode (VAD) + Gemini /api/process-voice + TTS. */
-export function createVoiceLoop({ onToolCalls, onTranscript, onInterim, onStateChange, onError, getContext } = {}) {
+/** Zero-latency Web Speech fast-path + 24kbps MediaRecorder Gemini fallback + 500ms Live VAD. */
+export function createVoiceLoop({ onToolCalls, onFastPath, onTranscript, onInterim, onStateChange, onError, getContext } = {}) {
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   let recorder = null;
   let stream = null;
@@ -12,6 +12,7 @@ export function createVoiceLoop({ onToolCalls, onTranscript, onInterim, onStateC
   let liveMode = false;
   let speaking = false;
   let useGemini = false;
+  let lastSpeech = '';
 
   const setState = (s) => onStateChange?.(s);
   const setMode = (gemini) => { useGemini = Boolean(gemini); };
@@ -22,24 +23,41 @@ export function createVoiceLoop({ onToolCalls, onTranscript, onInterim, onStateC
     speaking = true;
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = 'en-IN';
-    utter.rate = 1.05;
+    utter.rate = 1.08;
     setState('speaking');
-    const done = () => setTimeout(() => { speaking = false; setState(liveMode ? 'live' : 'idle'); }, 350);
+    const done = () => setTimeout(() => { speaking = false; setState(liveMode ? 'live' : 'idle'); }, 300);
     utter.onend = done;
     utter.onerror = done;
     window.speechSynthesis.speak(utter);
   }
 
-  async function sendAudio(blob, mode) {
-    setState('processing');
+  async function toBase64(blob) {
     const bytes = new Uint8Array(await blob.arrayBuffer());
     let bin = '';
     for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    return btoa(bin);
+  }
+
+  async function processBlob(blob, mode, spokenText) {
+    const fastMatched = spokenText && onFastPath?.(spokenText);
+    const mimeType = blob.type || 'audio/webm';
+    if (fastMatched) {
+      toBase64(blob).then((audioBase64) => fetch('/api/audio-logs', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ audioBase64, mimeType, mode, transcript: spokenText, outcome: 'fast-path' })
+      })).catch(() => {});
+      return setState(liveMode ? 'live' : 'idle');
+    }
+    if (!useGemini) {
+      if (spokenText) onTranscript?.(spokenText, 0.9);
+      return setState(liveMode ? 'live' : 'idle');
+    }
+    setState('processing');
     try {
+      const audioBase64 = await toBase64(blob);
       const res = await fetch('/api/process-voice', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ audioBase64: btoa(bin), mimeType: blob.type || 'audio/webm', mode, context: getContext?.() || {} })
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ audioBase64, mimeType, mode, context: getContext?.() || {} })
       });
       const data = await res.json();
       if (res.ok) onToolCalls?.(data.toolCalls || [], data.reply || '');
@@ -50,22 +68,43 @@ export function createVoiceLoop({ onToolCalls, onTranscript, onInterim, onStateC
     setState(liveMode ? 'live' : 'idle');
   }
 
+  function startPreview() {
+    lastSpeech = '';
+    if (!SpeechRec) return;
+    recognition = new SpeechRec();
+    recognition.lang = 'en-IN';
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.onresult = (e) => {
+      if (speaking) return;
+      let txt = '';
+      for (let i = 0; i < e.results.length; i += 1) txt += `${e.results[i][0].transcript} `;
+      lastSpeech = txt.trim();
+      if (lastSpeech) onInterim?.(lastSpeech);
+    };
+    recognition.onerror = () => {};
+    try { recognition.start(); } catch { /* ignore */ }
+  }
+
   function recordUtterance(mediaStream, mode, onReady) {
     const chunks = [];
-    const rec = new MediaRecorder(mediaStream);
+    const rec = new MediaRecorder(mediaStream, { audioBitsPerSecond: 24000 });
     rec.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
     rec.onstop = () => {
+      const spoken = lastSpeech;
+      recognition?.abort();
+      recognition = null;
       if (cancelled) { cancelled = false; return setState(liveMode ? 'live' : 'idle'); }
       const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
-      if (blob.size > 400) sendAudio(blob, mode);
+      if (blob.size > 400) processBlob(blob, mode, spoken);
       else setState(liveMode ? 'live' : 'idle');
     };
     rec.start();
+    startPreview();
     onReady?.(rec);
   }
 
   function stopHoldOrToggle() {
-    if (recognition) { recognition.stop(); recognition = null; return setState('idle'); }
     if (!recorder) return;
     if (recorder.state !== 'inactive') recorder.stop();
     recorder = null;
@@ -75,26 +114,11 @@ export function createVoiceLoop({ onToolCalls, onTranscript, onInterim, onStateC
 
   async function startHold() {
     if (liveMode) return;
-    if (toggleArmed && (recorder || recognition)) {
-      toggleArmed = false;
-      return stopHoldOrToggle();
-    }
-    if (recorder || recognition) return;
+    if (toggleArmed && recorder) { toggleArmed = false; return stopHoldOrToggle(); }
+    if (recorder) return;
     cancelled = false;
     toggleArmed = false;
     holdStart = Date.now();
-    if (!useGemini && SpeechRec) {
-      recognition = new SpeechRec();
-      recognition.lang = 'en-IN';
-      recognition.interimResults = true;
-      recognition.onresult = (e) => {
-        const last = e.results[e.results.length - 1];
-        if (last?.isFinal) onTranscript?.(last[0].transcript, last[0].confidence ?? 1);
-        else if (last) onInterim?.(last[0].transcript);
-      };
-      recognition.start();
-      return setState('recording');
-    }
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       setState('recording');
@@ -106,10 +130,7 @@ export function createVoiceLoop({ onToolCalls, onTranscript, onInterim, onStateC
 
   function endHold() {
     if (liveMode || toggleArmed) return;
-    if (Date.now() - holdStart < 300) {
-      toggleArmed = true; // Laptop click-to-toggle: keep recording until next click!
-      return;
-    }
+    if (Date.now() - holdStart < 300) { toggleArmed = true; return; }
     stopHoldOrToggle();
   }
 
@@ -117,6 +138,8 @@ export function createVoiceLoop({ onToolCalls, onTranscript, onInterim, onStateC
     liveMode = Boolean(enabled);
     clearInterval(vadTimer);
     vadTimer = null;
+    recognition?.abort();
+    recognition = null;
     if (recorder && recorder.state !== 'inactive') { cancelled = true; recorder.stop(); }
     recorder = null;
     stream?.getTracks().forEach((t) => t.stop());
@@ -147,7 +170,7 @@ export function createVoiceLoop({ onToolCalls, onTranscript, onInterim, onStateC
         } else if (recorder) {
           if (rms < 0.015) {
             if (!silenceSince) silenceSince = Date.now();
-            else if (Date.now() - silenceSince > 850) {
+            else if (Date.now() - silenceSince > 500) {
               const r = recorder;
               recorder = null;
               silenceSince = 0;
@@ -157,7 +180,7 @@ export function createVoiceLoop({ onToolCalls, onTranscript, onInterim, onStateC
             silenceSince = 0;
           }
         }
-      }, 100);
+      }, 80);
     } catch {
       liveMode = false;
       onError?.('not-allowed');
