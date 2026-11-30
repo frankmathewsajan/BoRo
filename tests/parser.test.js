@@ -106,3 +106,22 @@ test('silences TTS on casual speech and ignores own TTS echo', () => {
   assert.equal(unk.intent, 'UNKNOWN');
   assert.equal(unk.tts, '');
 });
+
+test('handles gram/ml conversions, Hindi spoken prices, and Gemini disambiguation', () => {
+  const store = seedForTest();
+  const grams = parseCommand('BoRo, Ramesh Sharma ke naam pe 250 gram chini likh do', store.getState());
+  assert.equal(grams.qty, 0.25);
+  assert.equal(grams.amount, 11);
+
+  const ask = parseCommand('BoRo, Suresh ke naam pe 2 kilo badam likh do', store.getState());
+  const hindiReply = parseCommand('paanch sau', { ...store.getState(), pendingAction: ask });
+  assert.equal(hindiReply.intent, 'ADD_CREDIT');
+  assert.equal(hindiReply.learnPrice.price, 500);
+  assert.equal(hindiReply.amount, 1000);
+
+  const q = [];
+  const amb = executeToolCall('add_credit', { customer: 'Ramesh', item: 'chini', qty: 1, unit: 'kg' }, store, q);
+  assert.equal(amb.pending.type, 'ASK_DISAMBIGUATE');
+  const res = executeToolCall('resolve_clarification', { customer: 'Chhote' }, store, q);
+  assert.equal(res.toast.msg, 'Added ₹44 for Chhote Ramesh');
+});

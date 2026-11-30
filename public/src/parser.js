@@ -9,7 +9,8 @@ const ITEM_ALIASES = {
 const FRACTIONS = {
   pao: 0.25, paav: 0.25, aadha: 0.5, adha: 0.5, half: 0.5, pauna: 0.75,
   ek: 1, one: 1, sawa: 1.25, dedh: 1.5, do: 2, two: 2, dhai: 2.5,
-  teen: 3, three: 3, paanch: 5, five: 5
+  teen: 3, three: 3, paanch: 5, five: 5,
+  bees: 20, tees: 30, chalis: 40, pachas: 50, saath: 60, sattar: 70, assi: 80, nabbe: 90, sau: 100, hazar: 1000
 };
 
 const STOP_WORDS = new Set([
@@ -73,25 +74,38 @@ function extractCustomerQuery(text, item) {
   return cleaned.slice(0, 2).join(' ').trim();
 }
 
+function extractPriceNumber(text) {
+  const num = text.match(/\b(\d+(?:\.\d+)?)\b/);
+  if (num) return Number(num[1]);
+  const lower = text.toLowerCase();
+  const sauCombo = lower.match(/\b(ek|do|teen|paanch|dedh|dhai)\s+sau\b/);
+  if (sauCombo) return FRACTIONS[sauCombo[1]] * 100;
+  for (const [w, v] of Object.entries(FRACTIONS)) {
+    if (v >= 20 && new RegExp(`\\b${w}\\b`).test(lower)) return v;
+  }
+  return 0;
+}
+
 function resolvePending(text, pending) {
   if (pending.type === 'ASK_DISAMBIGUATE') {
     const matches = pending.candidates.filter((c) => c.toLowerCase().includes(text.toLowerCase()));
     if (matches.length === 1) {
-      const { item, qty, unit, amount } = pending.entry;
-      return { intent: 'ADD_CREDIT', customer: matches[0], item, qty, unit, amount, tts: `Added ${amount} rupees for ${qty} kilo ${item} to ${matches[0]}.` };
+      const { item, qty, unit, amount, isCash } = pending.entry;
+      return isCash
+        ? { intent: 'ADD_CASH_CREDIT', customer: matches[0], amount, isCash: true, unit: 'cash', tts: `Added ${amount} rupees cash to ${matches[0]}.` }
+        : { intent: 'ADD_CREDIT', customer: matches[0], item, qty, unit, amount, tts: `Added ${amount} rupees for ${qty} ${unit} ${item} to ${matches[0]}.` };
     }
     return { ...pending, intent: 'ASK_DISAMBIGUATE', tts: `Do you mean ${pending.candidates.join(' or ')}?` };
   }
   if (pending.type === 'ASK_PRICE') {
-    const num = text.match(/\b(\d+(?:\.\d+)?)\b/);
-    if (num && Number(num[1]) > 0) {
-      const price = Number(num[1]);
+    const price = extractPriceNumber(text);
+    if (price > 0) {
       const { item, qty, unit } = pending.entry;
       const amount = round2(qty * price);
       return {
         intent: 'ADD_CREDIT', customer: pending.customer, item, qty, unit, amount,
         learnPrice: { item, price },
-        tts: `Saved ${item} at ${price} rupees. Added ${amount} rupees for ${qty} kilo ${item} to ${pending.customer}.`
+        tts: `Saved ${item} at ${price} rupees. Added ${amount} rupees for ${qty} ${unit} ${item} to ${pending.customer}.`
       };
     }
     return { ...pending, intent: 'ASK_PRICE', tts: `What is the kilo price for ${pending.entry.item}?` };
@@ -164,8 +178,11 @@ export function parseCommand(rawTranscript, stateContext = {}) {
   }
 
   const item = extractItem(text, priceList);
-  const { qty } = extractQuantity(text);
-  const unit = /\b(liter|litre|l)\b/i.test(text) ? 'L' : 'kg';
+  let { qty } = extractQuantity(text);
+  let unit = 'kg';
+  if (/\b(?:gram|grams|gm|g)\b/i.test(text) || /\d+\s*g\b/i.test(text)) { qty = round2(qty / 1000); unit = 'kg'; }
+  else if (/\b(?:ml|milliliter)\b/i.test(text) || /\d+\s*ml\b/i.test(text)) { qty = round2(qty / 1000); unit = 'L'; }
+  else if (/\b(liter|litre|l)\b/i.test(text)) unit = 'L';
   const customerQuery = extractCustomerQuery(text, item);
   if (!item || !customerQuery) return { intent: 'UNKNOWN', tts: '' };
 

@@ -92,6 +92,14 @@ export const TOOL_DEFINITIONS = [
 const NON_ITEMS = new Set(['cash', 'money', 'rupees', 'rupee', 'rs', 'udhaar', 'udhar', 'amount']);
 const round2 = (n) => Math.round(n * 100) / 100;
 
+function findMatches(query, creditList) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return [];
+  const exact = creditList.filter((c) => c.name.toLowerCase() === q);
+  if (exact.length === 1) return exact;
+  return creditList.filter((c) => c.name.toLowerCase().includes(q) || q.split(/\s+/).every((w) => c.name.toLowerCase().includes(w)));
+}
+
 function drainPendingPrice(item, price, store, pendingQueue) {
   const idx = pendingQueue.findIndex((p) => p.type === 'ASK_PRICE' && p.entry.item === item);
   if (idx < 0) return null;
@@ -114,46 +122,75 @@ export function executeToolCall(name, args = {}, store, pendingQueue = []) {
   if (name === 'add_cash_credit') {
     const amount = Number(args.amount);
     if (!args.customer || !(amount > 0)) return { tts: 'Please say the customer name and cash amount.' };
-    store.addCredit({ customer: args.customer, amount, isCash: true });
+    const matches = findMatches(args.customer, state.creditList);
+    if (matches.length > 1) {
+      const candidates = matches.map((m) => m.name);
+      const pending = { type: 'ASK_DISAMBIGUATE', intent: 'ASK_DISAMBIGUATE', candidates, entry: { item: 'cash', qty: null, unit: 'cash', amount, isCash: true }, tts: `Do you mean ${candidates.join(' or ')}?` };
+      pendingQueue.push(pending);
+      return { pending, summary: `Clarify: ${candidates.join(' or ')}?`, tts: pending.tts };
+    }
+    const customer = matches.length === 1 ? matches[0].name : args.customer;
+    store.addCredit({ customer, amount, isCash: true });
     return {
-      pulseCustomer: args.customer,
-      summary: `${args.customer} · +₹${amount} cash`,
-      toast: { msg: `Added ₹${amount} cash for ${args.customer}`, tab: 'credit' },
-      tts: `Added ${amount} rupees cash to ${args.customer}.`
+      pulseCustomer: customer,
+      summary: `${customer} · +₹${amount} cash`,
+      toast: { msg: `Added ₹${amount} cash for ${customer}`, tab: 'credit' },
+      tts: `Added ${amount} rupees cash to ${customer}.`
     };
   }
 
   if (name === 'add_credit') {
     const item = String(args.item || '').trim().toLowerCase();
-    const qty = Number(args.qty) || 1;
-    const unit = args.unit || 'kg';
+    let qty = Number(args.qty) || 1;
+    let unit = args.unit || 'kg';
+    if (/^(?:g|gm|gram|grams)$/i.test(unit)) { qty = round2(qty / 1000); unit = 'kg'; }
+    else if (/^(?:ml|milliliter)$/i.test(unit)) { qty = round2(qty / 1000); unit = 'L'; }
     if (NON_ITEMS.has(item)) {
       const cashAmt = Number(args.pricePerUnit) || qty;
       return executeToolCall('add_cash_credit', { customer: args.customer, amount: cashAmt }, store, pendingQueue);
     }
+    const matches = findMatches(args.customer, state.creditList);
     const knownPrice = args.pricePerUnit ? Number(args.pricePerUnit) : state.priceList[item];
+    if (matches.length > 1) {
+      const candidates = matches.map((m) => m.name);
+      const amount = knownPrice ? round2(qty * knownPrice) : null;
+      const pending = { type: 'ASK_DISAMBIGUATE', intent: 'ASK_DISAMBIGUATE', candidates, entry: { item, qty, unit, amount }, tts: `Do you mean ${candidates.join(' or ')}?` };
+      pendingQueue.push(pending);
+      return { pending, summary: `Clarify: ${candidates.join(' or ')}?`, tts: pending.tts };
+    }
+    const customer = matches.length === 1 ? matches[0].name : args.customer;
     if (!knownPrice) {
-      const pending = { type: 'ASK_PRICE', intent: 'ASK_PRICE', customer: args.customer, entry: { item, qty, unit } };
+      const pending = { type: 'ASK_PRICE', intent: 'ASK_PRICE', customer, entry: { item, qty, unit } };
       pendingQueue.push(pending);
       return {
         pending,
-        summary: `Need price: ${qty} ${unit} ${item} for ${args.customer}`,
+        summary: `Need price: ${qty} ${unit} ${item} for ${customer}`,
         tts: `What is the per ${unit} price for ${item}?`
       };
     }
     if (args.pricePerUnit) store.setItemPrice(item, knownPrice);
     const amount = round2(qty * knownPrice);
-    store.addCredit({ customer: args.customer, item, qty, unit, amount });
+    store.addCredit({ customer, item, qty, unit, amount });
     return {
-      pulseCustomer: args.customer,
-      summary: `${args.customer} · +₹${amount} (${qty} ${unit} ${item})`,
-      toast: { msg: `Added ₹${amount} for ${args.customer}`, tab: 'credit' },
-      tts: `Added ${amount} rupees for ${qty} ${unit} ${item} to ${args.customer}.`
+      pulseCustomer: customer,
+      summary: `${customer} · +₹${amount} (${qty} ${unit} ${item})`,
+      toast: { msg: `Added ₹${amount} for ${customer}`, tab: 'credit' },
+      tts: `Added ${amount} rupees for ${qty} ${unit} ${item} to ${customer}.`
     };
   }
 
   if (name === 'set_item_price' || name === 'resolve_clarification') {
     const pending = pendingQueue[0];
+    if (args.customer && pending?.type === 'ASK_DISAMBIGUATE') {
+      const m = pending.candidates.filter((c) => c.toLowerCase().includes(args.customer.toLowerCase()));
+      if (m.length === 1) {
+        pendingQueue.shift();
+        const e = pending.entry;
+        return e.isCash
+          ? executeToolCall('add_cash_credit', { customer: m[0], amount: e.amount }, store, pendingQueue)
+          : executeToolCall('add_credit', { customer: m[0], item: e.item, qty: e.qty, unit: e.unit }, store, pendingQueue);
+      }
+    }
     const price = Number(args.price);
     const targetItem = String(args.item || pending?.entry?.item || '').trim().toLowerCase();
     if (targetItem && price > 0) {

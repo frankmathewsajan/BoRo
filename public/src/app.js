@@ -4,6 +4,7 @@ import { createVoiceLoop } from './voiceLoop.js';
 import { executeToolCall } from './tools.js';
 
 const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const store = createStore();
 const pendingQueue = [];
 let pulseName = null;
@@ -118,19 +119,19 @@ function handleTranscript(raw, confidence = 1, bypassNoise = false, bypassWakeWo
 function render() {
   const { creditList, stockList, priceList } = store.getState();
   $('credit-list').innerHTML = creditList.length ? creditList.map((c) => {
-    const initials = c.name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+    const initials = esc(c.name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase());
     const last = c.history[0];
-    const recent = !last ? 'No entries' : last.unit === 'cash' ? `₹${last.amount} cash · ${last.time}` : `${last.qty} ${last.unit} ${last.item} · ${last.time}`;
-    return `<div class="row${pulseName === c.name ? ' row-pulse' : ''}"><div class="avatar">${initials}</div><div class="row-main"><div class="row-title">${c.name}</div><div class="row-sub">${recent}</div></div><div class="amount mono">₹${c.balance}</div></div>`;
+    const recent = !last ? 'No entries' : last.unit === 'cash' ? `₹${last.amount} cash · ${last.time}` : `${last.qty} ${esc(last.unit)} ${esc(last.item)} · ${last.time}`;
+    return `<div class="row${pulseName === c.name ? ' row-pulse' : ''}"><div class="avatar">${initials}</div><div class="row-main"><div class="row-title">${esc(c.name)}</div><div class="row-sub">${recent}</div></div><div class="amount mono">₹${c.balance}</div></div>`;
   }).join('') : '<div class="empty-hint">No udhaar entries yet — click or hold mic to add</div>';
   pulseName = null;
 
   $('stock-list').innerHTML = stockList.length ? stockList.map((s) => (
-    `<div class="row"><div class="row-main"><div class="row-title">${s.item}${s.qty ? ` (${s.qty} ${s.unit})` : ''}</div><div class="row-sub">${s.status} · ${s.addedAt}</div></div><span class="pill">To Buy</span></div>`
+    `<div class="row"><div class="row-main"><div class="row-title">${esc(s.item)}${s.qty ? ` (${s.qty} ${esc(s.unit)})` : ''}</div><div class="row-sub">${esc(s.status)} · ${s.addedAt}</div></div><span class="pill">To Buy</span></div>`
   )).join('') : '<div class="empty-hint">No to-buy items yet</div>';
 
   $('price-list').innerHTML = Object.entries(priceList).map(([k, v]) => (
-    `<button type="button" class="pill pill-btn mono" data-item="${k}" data-price="${v}">${k} ₹${v}/kg</button>`
+    `<button type="button" class="pill pill-btn mono" data-item="${esc(k)}" data-price="${v}">${esc(k)} ₹${v}/kg</button>`
   )).join('');
   $('undo-btn').disabled = !store.canUndo();
 }
